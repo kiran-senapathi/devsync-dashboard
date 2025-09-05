@@ -1,0 +1,178 @@
+What is DevSync (in one line)
+
+A developer profile dashboard that pulls a user’s GitHub data and turns it into clean, interactive insights: language usage, repo stars, contribution heatmap, commit velocity, top projects, and a one-click PDF portfolio report.
+
+Core features (and signal they send to MLH reviewers)
+
+Username lookup → rich summary card (languages %, stars, forks, followers)
+Signal: API integration, data shaping
+
+Contribution heatmap (last 52 weeks) & activity timeline
+Signal: data aggregation & visualization
+
+Top repos (by stars or recent activity) with filters (language, updated)
+Signal: thoughtful UX & sorting
+
+Language breakdown (pie/donut chart) & time series commit velocity
+Signal: charts + time series thinking
+
+Export to PDF: pretty, shareable dev portfolio
+Signal: practical polish
+
+(Bonus) OAuth “Sign in with GitHub” to unlock higher rate limits + private data (optional)
+Signal: auth/OAuth skills
+
+Architecture (simple, robust, hackathon-friendly)
++--------------------+         +------------------------+
+|      React UI      |  HTTPS  | Flask API (Aggregator) |
+|  (Vite/React/TS)   +---------> /api/* endpoints       |
+|  Chart.js & Tables |         | httpx to GitHub APIs   |
++---------+----------+         +-----+------------------+
+          ^                          |
+          |                          v
+          |                   +-------------+
+          |                   | Cache Layer |  (Redis or on-disk/SQLite cache w/ TTL)
+          |                   +-------------+
+          |                          |
+          |                          v
+          |                   +-------------------+
+          |                   | GitHub REST/Graph |
+          |                   | (token optional)  |
+          |                   +-------------------+
+
+Why these choices
+
+Flask (backend): you already use it → fastest to ship. Could also use FastAPI if you want async type hints out of the box.
+
+httpx/requests: clean HTTP client for GitHub API calls.
+
+Redis (or SQLite cache table): cache GitHub responses, respect ETag headers → keeps you under rate limits.
+
+React + Vite: instant dev server, great DX; Chart.js for charts; TanStack Table (optional) for repo tables.
+
+WeasyPrint / Puppeteer (via a headless service): generate high-quality PDFs.
+
+GitHub data you’ll use
+
+REST v3: user profile, repos, languages per repo, followers, stars.
+
+GraphQL v4: contribution calendar (heatmap) in a single shot (optional; you can compute from events if preferred).
+
+You can ship v1 on REST only; add GraphQL later for the heatmap.
+
+Backend API design (Flask)
+Endpoint	Method	What it returns
+/api/users/<username>/summary	GET	profile, followers, total stars (sum), public repo count, pinned top repos (heuristic)
+/api/users/<username>/languages	GET	{ language -> total_bytes } across repos + normalized percentages
+/api/users/<username>/repos	GET	paginated repos (name, stars, forks, language, updated_at), with `?sort=stars
+/api/users/<username>/activity	GET	weekly commits/issues/PRs over last N weeks (aggregated)
+/api/users/<username>/report.pdf	GET	generated portfolio PDF (server-side)
+Request flow & caching
+
+Client calls your Flask endpoint.
+
+Backend checks Redis/SQLite cache by key (e.g., gh:users:sum:<username>) with TTL (e.g., 10–60 min).
+
+If cache miss: call GitHub with If-None-Match (ETag). On 304, keep cache; on 200, update cache.
+
+Return normalized JSON to the client.
+
+Data model (if you persist beyond caching)
+
+You can keep this cache-only. If you want persistence (for analytics over time):
+
+Tables
+
+users_cache(key TEXT PK, payload JSON, etag TEXT, expires_at TIMESTAMP)
+
+snapshots(id PK, username, metric, value, captured_at) → for trend lines independent of GitHub
+
+reports(id PK, username, url/path, created_at)
+
+Rate-limit & performance strategy
+
+Unauthenticated requests have low limits; add Personal Access Token or OAuth to raise limits.
+
+Always send ETag/If-None-Match to leverage conditional requests.
+
+Use per-endpoint TTLs: e.g., summary=30 min, repos=15 min, languages=2 hours, activity=15 min.
+
+Batch & paginate: for repos, fetch first 100 (most users <100). For more, paginate on demand.
+
+Security & robustness
+
+Store token in server env (GITHUB_TOKEN), never expose to browser.
+
+Validate username with a simple regex (^[A-Za-z0-9-]{1,39}$).
+
+Timeouts & retries when calling GitHub (httpx with backoff).
+
+CORS configured for your frontend origin only.
+
+Don’t log tokens; rotate if leaked.
+
+UI/UX blueprint (React)
+
+Pages/Sections
+
+Home: search bar → /u/<username>
+
+Profile header: avatar, name, bio, followers, following, company, location
+
+Summary cards: total stars, public repos, top language, recent activity
+
+Charts:
+
+Language Donut (Chart.js)
+
+Contribution Heatmap (component rendering a 7x52 grid)
+
+Commit Velocity (line chart by week)
+
+Top repositories: sortable table (stars, forks, language, updated)
+
+Export: “Generate PDF” button → calls /report.pdf
+
+Keep it mobile-first; two-column on desktop, stacked on mobile.
+
+Step-by-step build plan (7–10 days)
+
+Day 1–2
+
+Scaffold Flask API (/summary, /repos, /languages).
+
+Add caching (SQLite table or Redis) + ETag support.
+
+Environment config (python-dotenv), error handling, logging.
+
+Day 3
+
+React app with Vite. Fetch & render summary + top repos.
+
+Donut chart for languages.
+
+Day 4–5
+
+Activity endpoint + commit velocity line chart.
+
+Build heatmap component (simple grid with intensity classes).
+
+Day 6
+
+PDF endpoint (WeasyPrint or Puppeteer service).
+
+Polished layout, responsive design (Tailwind or Bootstrap).
+
+Day 7–8
+
+Pagination, filters, loading/skeleton states.
+
+CI (GitHub Actions): lint, type check, run tests.
+
+Day 9–10 (stretch)
+
+GitHub OAuth login.
+
+“Compare users” page (two usernames side by side).
+
+Deploy (Render for API, Vercel/Netlify for frontend)
